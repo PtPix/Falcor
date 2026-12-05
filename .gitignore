@@ -26,7 +26,6 @@
 *.pyc
 *.VC.db
 *.VC.opendb
-*.pyc
 *slang-dump-*
 *.mp4
 *.tlog
@@ -36,3 +35,7 @@
 token.txt
 
 customjob.yml
+
+# clangd index cache.
+/.cache/
+/.idea/
