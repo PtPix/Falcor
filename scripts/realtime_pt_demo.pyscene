@@ -1,0 +1,143 @@
+############################################################################
+# RealtimePT demo scene.
+#
+# Purpose: a small, fast-loading scene for verifying the RealtimePT pass
+# pipeline (camera follows, integrator dropdown works, no crash).
+#
+# Layout: open cornell-style room with one emissive ceiling panel, three
+# spheres, and a sky background so the camera can be validated visually.
+############################################################################
+
+# Create materials
+floorMat = StandardMaterial(name="Floor", model=ShadingModel.MetalRough)
+floorMat.baseColor = float4(0.55, 0.55, 0.58, 1.0)
+floorMat.roughness = 0.65
+floorMat.metallic = 0.0
+
+backWallMat = StandardMaterial(name="BackWall", model=ShadingModel.MetalRough)
+backWallMat.baseColor = float4(0.40, 0.44, 0.52, 1.0)
+backWallMat.roughness = 0.75
+backWallMat.metallic = 0.0
+
+leftWallMat = StandardMaterial(name="LeftWall", model=ShadingModel.MetalRough)
+leftWallMat.baseColor = float4(0.62, 0.12, 0.10, 1.0)
+leftWallMat.roughness = 0.80
+leftWallMat.metallic = 0.0
+
+rightWallMat = StandardMaterial(name="RightWall", model=ShadingModel.MetalRough)
+rightWallMat.baseColor = float4(0.12, 0.46, 0.14, 1.0)
+rightWallMat.roughness = 0.80
+rightWallMat.metallic = 0.0
+
+redSphereMat = StandardMaterial(name="RedSphere", model=ShadingModel.MetalRough)
+redSphereMat.baseColor = float4(0.85, 0.18, 0.12, 1.0)
+redSphereMat.roughness = 0.25
+redSphereMat.metallic = 0.0
+
+metalSphereMat = StandardMaterial(name="MetalSphere", model=ShadingModel.MetalRough)
+metalSphereMat.baseColor = float4(0.95, 0.95, 0.98, 1.0)
+metalSphereMat.roughness = 0.12
+metalSphereMat.metallic = 1.0
+
+greenSphereMat = StandardMaterial(name="GreenSphere", model=ShadingModel.MetalRough)
+greenSphereMat.baseColor = float4(0.15, 0.65, 0.25, 1.0)
+greenSphereMat.roughness = 0.45
+greenSphereMat.metallic = 0.0
+
+lightMat = StandardMaterial(name="LightPanel", model=ShadingModel.MetalRough)
+lightMat.baseColor = float4(1.0, 0.96, 0.90, 1.0)
+lightMat.roughness = 1.0
+lightMat.metallic = 0.0
+lightMat.emissiveColor = float3(24.0, 20.0, 15.0)
+lightMat.emissiveFactor = 1.0
+
+# Create geometry
+quadMesh = TriangleMesh.createQuad()
+sphereMesh = TriangleMesh.createSphere(radius=1.0, segmentsU=32, segmentsV=32)
+
+# Register meshes with their materials
+floorMeshID = sceneBuilder.addTriangleMesh(quadMesh, floorMat)
+backWallMeshID = sceneBuilder.addTriangleMesh(quadMesh, backWallMat)
+leftWallMeshID = sceneBuilder.addTriangleMesh(quadMesh, leftWallMat)
+rightWallMeshID = sceneBuilder.addTriangleMesh(quadMesh, rightWallMat)
+lightMeshID = sceneBuilder.addTriangleMesh(quadMesh, lightMat)
+redSphereMeshID = sceneBuilder.addTriangleMesh(sphereMesh, redSphereMat)
+metalSphereMeshID = sceneBuilder.addTriangleMesh(sphereMesh, metalSphereMat)
+greenSphereMeshID = sceneBuilder.addTriangleMesh(sphereMesh, greenSphereMat)
+
+# Room: 10 x 6 x 10 units, open towards +Z (camera side)
+sceneBuilder.addMeshInstance(
+    sceneBuilder.addNode("Floor", Transform(scaling=float3(5.0, 1.0, 5.0))),
+    floorMeshID
+)
+
+sceneBuilder.addMeshInstance(
+    sceneBuilder.addNode(
+        "BackWall",
+        Transform(scaling=float3(5.0, 1.0, 3.0), translation=float3(0.0, 3.0, -5.0), rotationEulerDeg=float3(90.0, 0.0, 0.0))
+    ),
+    backWallMeshID
+)
+
+sceneBuilder.addMeshInstance(
+    sceneBuilder.addNode(
+        "LeftWall",
+        Transform(scaling=float3(5.0, 1.0, 3.0), translation=float3(-5.0, 3.0, 0.0), rotationEulerDeg=float3(90.0, 0.0, -90.0))
+    ),
+    leftWallMeshID
+)
+
+sceneBuilder.addMeshInstance(
+    sceneBuilder.addNode(
+        "RightWall",
+        Transform(scaling=float3(5.0, 1.0, 3.0), translation=float3(5.0, 3.0, 0.0), rotationEulerDeg=float3(90.0, 0.0, 90.0))
+    ),
+    rightWallMeshID
+)
+
+# Emissive ceiling panel, facing down
+sceneBuilder.addMeshInstance(
+    sceneBuilder.addNode(
+        "CeilingLight",
+        Transform(scaling=float3(2.0, 1.0, 2.0), translation=float3(0.0, 5.9, 0.0), rotationEulerDeg=float3(180.0, 0.0, 0.0))
+    ),
+    lightMeshID
+)
+
+# Spheres on the floor
+sceneBuilder.addMeshInstance(
+    sceneBuilder.addNode("RedSphere", Transform(scaling=1.0, translation=float3(-1.8, 1.0, -1.2))),
+    redSphereMeshID
+)
+
+sceneBuilder.addMeshInstance(
+    sceneBuilder.addNode("MetalSphere", Transform(scaling=1.2, translation=float3(1.6, 1.2, 0.4))),
+    metalSphereMeshID
+)
+
+sceneBuilder.addMeshInstance(
+    sceneBuilder.addNode("GreenSphere", Transform(scaling=0.8, translation=float3(0.2, 0.8, 2.2))),
+    greenSphereMeshID
+)
+
+# Environment map: also supplies the background for miss rays
+envMap = EnvMap('envmaps/hallstatt4_hd.hdr')
+envMap.intensity = 1.0
+sceneBuilder.envMap = envMap
+
+# Camera: inside the room looking at the back wall
+camera = Camera("RealtimePTCamera")
+camera.position = float3(0.0, 2.4, 6.2)
+camera.target = float3(0.0, 2.2, -2.0)
+camera.up = float3(0.0, 1.0, 0.0)
+camera.focalLength = 28.0
+camera.nearPlane = 0.05
+camera.farPlane = 200.0
+sceneBuilder.addCamera(camera)
+
+# Analytic light, keeps the pass valid even if emissive lights are disabled
+sunLight = DistantLight("Sun")
+sunLight.direction = float3(-0.35, -1.0, -0.45)
+sunLight.angle = 0.05
+sunLight.intensity = float3(1.6, 1.4, 1.1)
+sceneBuilder.addLight(sunLight)

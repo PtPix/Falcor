@@ -1,0 +1,37 @@
+#pragma once
+
+// Scatter
+struct PathPayload
+{
+    float3 radiance;
+    float3 throughput;
+    float3 origin;
+    float3 direction;
+    uint2 pixel;
+    uint depth;
+    bool terminated;
+
+    __init(uint2 pixel)
+    {
+        this.radiance = float3(0.f);
+        this.throughput = float3(1.f);
+        this.origin = float3(0.f);
+        this.direction = float3(0.f);
+        this.pixel = pixel;
+        this.depth = 0u;
+        this.terminated = false;
+    }
+};
+
+// Shadow
+struct ShadowPayload
+{
+    bool visible;
+
+__init()
+    {
+        this.visible = false;
+    }
+};
+
+static const float kRayTMax = 3.402823466e+38f;

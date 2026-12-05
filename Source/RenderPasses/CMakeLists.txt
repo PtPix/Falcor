@@ -30,3 +30,4 @@ add_subdirectory(WhittedRayTracer)
 
 add_subdirectory(RasterGBuffer)
 add_subdirectory(DeferredLighting)
+add_subdirectory(RealtimePT)

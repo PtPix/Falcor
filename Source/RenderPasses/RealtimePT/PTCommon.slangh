@@ -1,0 +1,73 @@
+#pragma once
+
+#include "Scene/SceneDefines.slangh"
+
+import Scene.Raytracing;
+import Scene.Intersection;
+import Scene.Material.MaterialFactory;
+import Utils.Math.MathHelpers;
+import Utils.Geometry.GeometryHelpers;
+import Rendering.Lights.LightHelpers;
+
+#ifndef USE_ENV_BACKGROUND
+#define USE_ENV_BACKGROUND 0
+#endif
+
+#ifndef USE_EMISSIVE_LIGHTS
+#define USE_EMISSIVE_LIGHTS 0
+#endif
+
+// PathTracing: Environment
+float3 evalBackground(const float3 dir)
+{
+#if USE_ENV_BACKGROUND
+    return gScene.envMap.eval(dir);
+    #else
+        return float3(0, 0, 0);
+    #endif
+}
+
+// PathTracing: Shading Data
+ShadingData loadShadingData(const HitInfo hit, const float3 rayOrigin, const float3 rayDir)
+{
+    VertexData v = {};
+    uint materialID = 0u;
+
+#if SCENE_HAS_GEOMETRY_TYPE(GEOMETRY_TYPE_TRIANGLE_MESH)
+    if (hit.getType() == HitType::Triangle)
+    {
+        const TriangleHit triangleHit = hit.getTriangleHit();
+        v = gScene.getVertexData(triangleHit);
+        materialID = gScene.getMaterialID(triangleHit.instanceID);
+    }
+#endif
+
+#if SCENE_HAS_GEOMETRY_TYPE(GEOMETRY_TYPE_DISPLACED_TRIANGLE_MESH)
+    if (hit.getType() == HitType::DisplacedTriangle)
+    {
+        const DisplacedTriangleHit displacedTriangleHit = hit.getDisplacedTriangleHit();
+        v = gScene.getVertexData(displacedTriangleHit, -rayDir);
+        materialID = gScene.getMaterialID(displacedTriangleHit.instanceID);
+    }
+#endif
+
+#if SCENE_HAS_GEOMETRY_TYPE(GEOMETRY_TYPE_CURVE)
+    if (hit.getType() == HitType::Curve)
+    {
+        const CurveHit curveHit = hit.getCurveHit();
+        v = gScene.getVertexDataFromCurve(curveHit);
+        materialID = gScene.getMaterialID(curveHit.instanceID);
+    }
+#endif
+
+#if SCENE_HAS_GEOMETRY_TYPE(GEOMETRY_TYPE_SDF_GRID)
+    if (hit.getType() == HitType::SDFGrid)
+    {
+        const SDFGridHit sdfGridHit = hit.getSDFGridHit();
+        v = gScene.getVertexDataFromSDFGrid(sdfGridHit, rayOrigin, rayDir);
+        materialID = gScene.getMaterialID(sdfGridHit.instanceID);
+    }
+#endif
+
+    return gScene.materials.prepareShadingData(v, materialID, -rayDir);
+}
