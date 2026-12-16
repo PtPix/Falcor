@@ -25,9 +25,9 @@ git -C external/pybind11 diff
 ## 怎样避免再次陷入基建细节
 
 - 新实验全部放在 `PTLab/`。根 CMake 只增加一行插件目录注册，根 README 只加导航。远端已有实验和 Falcor SDK 都保留原路径。
-- [Lab.py](Lab.py) 管实验组合。学习版借用 VBufferRT 获取首个交点和上一帧 UV 偏移，省掉重复开发主射线、运动矢量和材质输入的工作。
-- [algorithms/](algorithms/) 管路径、选灯、复用和色彩重建。换公式时保持函数的输入输出不变。增加同类实验可先在此替换函数、F5 观察，通过后再考虑加菜单项。
-- [falcor/](falcor/) 管接入。只有要加资源、换求交方式、增加菜单选项时才需要打开。追踪与重建分两次派发，上一帧的灯光样本、表面信息和颜色历史分别存放。重建不会把滤波颜色写回灯光采样。
+- [Lab.py](Lab.py) 组装渲染图。VBufferRT 提供首个交点、视线和运动矢量。[experiments/](experiments/) 保存 A/B 参数组合，用同一张图就能比较自己的两个实现。
+- [algorithms/](algorithms/) 放算法。[interfaces/](interfaces/) 说明每个函数的输入输出。复制同类的 `.slang`，改名、写函数、按 F5，即可在下拉框中选择。浮点参数由 `// @param` 声明。
+- [falcor/](falcor/) 管接入。[Algorithms.cpp](falcor/Algorithms.cpp) 发现算法并组装着色器，[Experiment.cpp](falcor/Experiment.cpp) 管预设和对比界面，[LabPass.cpp](falcor/LabPass.cpp) 分配资源与派发。A/B 各有一套上一帧的灯光样本、表面信息和颜色历史。只在新增阶段、资源或改变求交方式时才需深入这一层。
 - [RTXPT 说明](https://github.com/NVIDIA-RTX/RTXPT#overview) 描述了参考模式、实时模式和多种重建技术。这里借鉴同场景对照的做法，主路径留在几十行的积分循环里。要读更完整的重采样实现，可从 [Falcor ReSTIRPathTracing](../Source/Modules/ReSTIRPathTracing) 进入。
 
 ## 本机和新环境

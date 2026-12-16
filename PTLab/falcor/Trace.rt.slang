@@ -10,11 +10,10 @@ import Rendering.Lights.LightHelpers;
 cbuffer Params
 {
     uint frame;
-    uint directMode;
+    uint sampleIndex;
     uint candidates;
     uint bounces;
     bool importance;
-    bool stratified;
     bool analytic;
     bool emissive;
     bool environment;
@@ -33,10 +32,12 @@ RWTexture2D<float4> raw;   // radiance + valid reprojected surface
 
 #include "Scene.slangh"
 #include "../algorithms/Reprojection.slangh"
-#include "../algorithms/Sampling.slangh"
-#include "../algorithms/Reservoir.slangh"
+#include "../interfaces/Trace.slangh"
+#include "../algorithms/target/@target.slang"
+#include "../algorithms/sampling/@sampling.slang"
 #include "../algorithms/Direct.slangh"
-#include "../algorithms/Path.slangh"
+#include "../algorithms/resampling/@resampling.slang"
+#include "../algorithms/integrator/@integrator.slang"
 
 [shader("raygeneration")]
 void rayGen()

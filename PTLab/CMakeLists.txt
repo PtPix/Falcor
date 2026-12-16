@@ -1,18 +1,20 @@
 add_plugin(PTLab)
 
+# Development mode discovers the source files directly. GLOB also packages new
+# variants when building the standalone shader tree.
+file(GLOB_RECURSE lab_shaders CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
+    "algorithms/*.slang" "algorithms/*.slangh" "interfaces/*.slangh"
+    "falcor/*.slang" "falcor/*.slangh"
+)
+
 target_sources(PTLab PRIVATE
+    falcor/Algorithms.cpp
+    falcor/Algorithms.h
+    falcor/Experiment.cpp
+    falcor/Experiment.h
     falcor/LabPass.cpp
     falcor/LabPass.h
-    falcor/Trace.rt.slang
-    falcor/Resolve.cs.slang
-    falcor/Scene.slangh
-    algorithms/Path.slangh
-    algorithms/Sampling.slangh
-    algorithms/Direct.slangh
-    algorithms/Reservoir.slangh
-    algorithms/Reprojection.slangh
-    algorithms/Filter.slangh
-    algorithms/Temporal.slangh
+    ${lab_shaders}
 )
 
 target_copy_shaders(PTLab PTLab)

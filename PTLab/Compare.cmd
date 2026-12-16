@@ -1,3 +1,5 @@
 @echo off
-call "%~dp0Start.cmd" -Compare -Preset Uniform %*
-if errorlevel 1 pause
+setlocal
+set "PTLAB_EXPERIMENT=Lighting"
+call "%~dp0Start.cmd" %*
+exit /b %errorlevel%

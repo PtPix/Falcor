@@ -1,6 +1,7 @@
 param(
     [ValidateSet('Live', 'Uniform', 'RIS', 'Temporal', 'Spatial', 'Reference', 'ReSTIRPT', 'AreaReSTIR')]
     [string]$Preset = 'Live',
+    [string]$Experiment = $env:PTLAB_EXPERIMENT,
     [string]$Scene = "$PSScriptRoot\scenes\Studio.pyscene",
     [ValidateRange(1, 16384)][int]$Width = 1280,
     [ValidateRange(1, 16384)][int]$Height = 720,
@@ -14,6 +15,15 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+
+if ($Experiment) {
+    if ([IO.Path]::GetExtension($Experiment) -ne '.json') {
+        $Experiment = "$PSScriptRoot\experiments\$Experiment.json"
+    } elseif (-not (Split-Path -Parent $Experiment) -and -not (Test-Path -LiteralPath $Experiment)) {
+        $Experiment = "$PSScriptRoot\experiments\$Experiment"
+    }
+    $Experiment = (Resolve-Path -LiteralPath $Experiment).Path
+}
 
 if (-not $BuildDir) {
     $candidates = @(
@@ -78,12 +88,15 @@ $start.CreateNoWindow = -not $Test
 $start.EnvironmentVariables['FALCOR_DEVMODE'] = '1'
 $start.EnvironmentVariables['PTLAB_SCENE'] = $Scene
 $start.EnvironmentVariables['PTLAB_PRESET'] = $Preset
+$start.EnvironmentVariables['PTLAB_EXPERIMENT'] = $Experiment
 $start.EnvironmentVariables['PTLAB_COMPARE'] = [string][int]$Compare.IsPresent
 $start.Arguments = "--script `"$scriptPath`" --width $Width --height $Height"
 if ($Test) {
-    $outputDir = "$root\build\ptlab\$Preset"
+    $label = if ($Experiment) { 'Experiment-' + [IO.Path]::GetFileNameWithoutExtension($Experiment) } else { $Preset }
+    $outputDir = "$root\build\ptlab\$label"
     New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
     $start.EnvironmentVariables['PTLAB_OUTPUT'] = $outputDir
+    $start.EnvironmentVariables['PTLAB_EXPERIMENT_DIR'] = "$outputDir\presets"
     $start.Arguments += " --headless --logfile `"$outputDir\Mogwai.log`""
     $started = Get-Date
 }
@@ -93,6 +106,7 @@ if ($Test) {
     $process.WaitForExit()
     if ($process.ExitCode -ne 0) { throw "Mogwai failed. See $outputDir\Mogwai.log" }
     $studio = $Scene -eq "$PSScriptRoot\scenes\Studio.pyscene"
-    & "$PSScriptRoot\tests\verify.ps1" -Dir $outputDir -Started $started -CheckHistory ($studio -and $Preset -eq 'Live') -Compare:$Compare
-    Write-Host "PTLab $Preset passed. Captures in $outputDir"
+    $checkHistory = $studio -and -not $Experiment -and $Preset -eq 'Live'
+    & "$PSScriptRoot\tests\verify.ps1" -Dir $outputDir -Started $started -CheckHistory $checkHistory -Compare:$Compare
+    Write-Host "PTLab $label passed. Captures in $outputDir"
 }

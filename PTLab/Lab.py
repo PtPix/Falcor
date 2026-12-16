@@ -1,7 +1,11 @@
-"""Open this file in Mogwai or launch Start.cmd. Keep the light and color experiments independent."""
+"""Build a single PTLab graph, optionally alongside the eight preset graphs."""
+import json
 import os
 from pathlib import Path
-from falcor import *
+
+from falcor import RenderGraph
+
+LAB_DIR = Path(__file__).resolve().parent
 
 PRESETS = {
     "Uniform":   dict(direct="Uniform",         temporal="Off", filter=False),
@@ -14,11 +18,21 @@ PRESETS = {
 ALL_PRESETS = [*PRESETS, "ReSTIRPT", "AreaReSTIR"]
 
 
-def build_graph(preset):
+def read_experiment(source):
+    path = Path(source)
+    if path.suffix.lower() != ".json":
+        path = LAB_DIR / "experiments" / f"{source}.json"
+    properties = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(properties, dict) or not properties:
+        raise ValueError(f"{path} must contain a JSON object of PTLab settings.")
+    return properties
+
+
+def build_graph(preset, properties=None):
     graph = RenderGraph("PTLab - " + preset)
     graph.create_pass("Visibility", "VBufferRT", {"samplePattern": "Center", "sampleCount": 1, "useAlphaTest": True})
-    if preset in PRESETS:
-        graph.create_pass("Trace", "PTLab", PRESETS[preset])
+    if properties is not None or preset in PRESETS:
+        graph.create_pass("Trace", "PTLab", properties if properties is not None else PRESETS[preset])
         color = "Trace.color"
     else:
         # Independent Falcor implementations, sharing just the camera and display.
@@ -41,11 +55,17 @@ def build_graph(preset):
     return graph
 
 
-def launch(renderer, preset, scene, compare=False):
-    name = next((s for s in ALL_PRESETS if s.lower() == preset.lower()), None)
-    if not name:
-        raise ValueError(f"Unknown PTLab preset {preset!r}. Choose from {ALL_PRESETS}")
-    graphs = {s: build_graph(s) for s in (ALL_PRESETS if compare else [name])}
+def launch(renderer, preset, scene, compare=False, experiment=None):
+    graphs = {s: build_graph(s) for s in ALL_PRESETS} if compare else {}
+    if experiment:
+        name = "Experiment"
+        graphs[name] = build_graph(name, read_experiment(experiment))
+    else:
+        name = next((s for s in ALL_PRESETS if s.lower() == preset.lower()), None)
+        if not name:
+            raise ValueError(f"Unknown PTLab preset {preset!r}. Choose from {ALL_PRESETS}")
+        if not compare:
+            graphs[name] = build_graph(name)
     for graph in graphs.values():
         renderer.addGraph(graph)
     renderer.setActiveGraph(graphs[name])
@@ -54,6 +74,10 @@ def launch(renderer, preset, scene, compare=False):
 
 
 if "m" in globals():
-    lab = launch(m, os.getenv("PTLAB_PRESET", "Live"),
-                 os.getenv("PTLAB_SCENE", Path(__file__).parent / "scenes/Studio.pyscene"),
-                 os.getenv("PTLAB_COMPARE") == "1")
+    lab = launch(
+        m,
+        os.getenv("PTLAB_PRESET", "Live"),
+        os.getenv("PTLAB_SCENE", LAB_DIR / "scenes/Studio.pyscene"),
+        compare=os.getenv("PTLAB_COMPARE") == "1",
+        experiment=os.getenv("PTLAB_EXPERIMENT"),
+    )

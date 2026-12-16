@@ -2,8 +2,6 @@ cbuffer Params
 {
     uint2 size;
     uint frame;
-    uint mode;
-    bool filterEnabled;
     uint view;
 }
 
@@ -16,8 +14,9 @@ RWTexture2D<float4> newColor;
 RWTexture2D<float4> outputColor;
 
 #include "../algorithms/Reprojection.slangh"
-#include "../algorithms/Filter.slangh"
-#include "../algorithms/Temporal.slangh"
+#include "../interfaces/Resolve.slangh"
+#include "../algorithms/denoising/@denoising.slang"
+#include "../algorithms/temporal/@temporal.slang"
 
 float3 display(uint2 pixel, float3 beauty)
 {

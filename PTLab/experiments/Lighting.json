@@ -1,0 +1,30 @@
+{
+    "left": {
+        "integrator": "PathTracing",
+        "sampling": "Stratified",
+        "target": "Luminance",
+        "resampling": "RIS",
+        "temporal": "Off",
+        "denoising": "Off",
+        "candidates": 8,
+        "bounces": 0,
+        "importance": true
+    },
+    "right": {
+        "integrator": "PathTracing",
+        "sampling": "Stratified",
+        "target": "Luminance",
+        "resampling": "Spatial",
+        "temporal": "Off",
+        "denoising": "Off",
+        "candidates": 8,
+        "bounces": 0,
+        "importance": true
+    },
+    "compare": true,
+    "split": 0.5,
+    "difference": false,
+    "gain": 4.0,
+    "seed": 0,
+    "view": "Beauty"
+}

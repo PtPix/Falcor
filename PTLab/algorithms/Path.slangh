@@ -1,21 +1,13 @@
-struct PathResult
-{
-    float3 radiance;
-    float4 surface;
-    bool historyValid;
-    Reservoir reservoir;
-};
-
-PathResult integrate(uint2 pixel, uint2 size, HitInfo hit, float3 dir)
+PathResult tracePath(uint2 pixel, uint2 size, HitInfo hit, float3 dir, uint maxBounces)
 {
     PathResult result = {};
     float3 throughput = 1.f;
     // Separate streams keep the BSDF path fixed when changing light sampling.
-    SampleGenerator pathRng = SampleGenerator(pixel, 2 * frame);
-    SampleGenerator lightRng = SampleGenerator(pixel, 2 * frame + 1);
+    SampleGenerator pathRng = SampleGenerator(pixel, 2 * sampleIndex);
+    SampleGenerator lightRng = SampleGenerator(pixel, 2 * sampleIndex + 1);
     int2 previous = previousPixel(pixel, motion[pixel], size);
 
-    for (uint depth = 0; depth <= bounces; ++depth)
+    for (uint depth = 0; depth <= maxBounces; ++depth)
     {
         bool primary = depth == 0;
         if (!hit.isValid())
@@ -43,7 +35,7 @@ PathResult integrate(uint2 pixel, uint2 size, HitInfo hit, float3 dir)
         result.radiance += throughput * directLighting(sd, material, primary, previous, expected, size, lightRng, chosen);
         if (primary) result.reservoir = chosen;
 
-        if (depth == bounces) break;
+        if (depth == maxBounces) break;
         Ray next;
         if (!scatter(sd, material, pathRng, throughput, next)) break;
         hit = intersect(next, false);

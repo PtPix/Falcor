@@ -1,8 +1,9 @@
+// @param normalPower 64 1 128
 // Cross-bilateral spatial estimate. Restrict the footprint at silhouettes.
 float3 filterCurrent(uint2 pixel)
 {
     float4 center = guide[pixel];
-    if (!filterEnabled || center.w == 0.f) return raw[pixel].rgb;
+    if (center.w == 0.f) return raw[pixel].rgb;
 
     float3 sum = 0.f;
     float total = 0.f;
@@ -17,7 +18,7 @@ float3 filterCurrent(uint2 pixel)
         if (!inside(p, size)) continue;
         float4 other = guide[p];
         if (!compatible(center, other)) continue;
-        float weight = exp(-0.25f * (x*x + y*y)) * pow(saturate(dot(center.xyz, other.xyz)), 64.f);
+        float weight = exp(-0.25f * (x*x + y*y)) * pow(saturate(dot(center.xyz, other.xyz)), normalPower);
         float3 color = raw[p].rgb;
         sum += weight * color;
         total += weight;

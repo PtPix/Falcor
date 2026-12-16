@@ -1,0 +1,24 @@
+// denoising: float3 filterCurrent(uint2 pixel)
+// Return this frame's linear RGB using raw.rgb and optionally guide.xyz
+// (world normals) and guide.w (camera distance, zero for background).
+//
+// temporal: float4 resolveColor(uint2 pixel, float3 current)
+// current is the denoiser output. Return linear RGB and an effective sample
+// count in alpha. The host swaps oldColor and newColor at the frame boundary.
+// frame == 0 invalidates all history. raw.a marks compatible primary surfaces.
+
+bool reprojectColor(uint2 pixel, out float4 history)
+{
+    history = 0.f;
+    if (frame == 0 || raw[pixel].a == 0.f) return false;
+    int2 source = previousPixel(pixel, motion[pixel], size);
+    if (!inside(source, size)) return false;
+    history = oldColor[source];
+    return true;
+}
+
+float4 blendHistory(float4 history, float3 current, float limit)
+{
+    float count = min(history.a + 1.f, limit);
+    return float4(lerp(history.rgb, current, 1.f / count), count);
+}

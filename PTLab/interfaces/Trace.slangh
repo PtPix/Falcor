@@ -1,0 +1,53 @@
+// One file per stage supplies each of the following functions. All radiance is
+// linear RGB. The Falcor adapter owns intersection, materials and visibility.
+#include "../algorithms/Reservoir.slangh"
+
+// target: float targetDensity(float3 rgb)
+// Assign a positive mass to every nonzero unoccluded contribution. The same
+// target is evaluated on fresh samples and on reused samples at the new vertex.
+
+// sampling: LightProposal proposeLight(uint i, uint count, uint lightCount, inout SampleGenerator rng)
+// Draw i of count, with 0 <= i < count and lightCount > 0. invPdf inverts the
+// light selection probability, excluding the conditional PDF inside sampleLight.
+struct LightProposal
+{
+    uint2 key;   // light index and replay seed
+    float invPdf;
+};
+
+LightProposal uniformLight(float u, uint lightCount, inout SampleGenerator rng)
+{
+    uint index = min(uint(u * lightCount), lightCount - 1);
+    LightProposal p = { uint2(index, rng.next()), float(lightCount) };
+    return p;
+}
+
+// resampling: float3 directLighting(ShadingData sd, IMaterialInstance material, bool primary,
+//     int2 previous, float4 expected, uint2 size, inout SampleGenerator rng, out Reservoir result)
+// Estimate visible direct radiance. Reuse only on primary hits with frame > 0.
+// previous is the reprojected pixel, expected is normal + previous camera distance.
+// Store the selected sample and its normalized multiplier in result, or zero if empty.
+
+// integrator: PathResult integrate(uint2 pixel, uint2 size, HitInfo hit, float3 dir)
+// hit and dir describe the primary ray. Seed independent streams with sampleIndex.
+// frame tracks history age, so it may differ from the random sequence index.
+struct PathResult
+{
+    float3 radiance;
+    float4 surface;       // world normal + current camera distance, zero on miss
+    bool historyValid;    // reprojected primary surface passed the geometry tests
+    Reservoir reservoir;  // direct-light sample at the primary hit only
+};
+
+// The BSDF supplies f * cos / pdf. Do not divide by pdf again.
+bool scatter(ShadingData sd, IMaterialInstance material, inout SampleGenerator rng,
+             inout float3 throughput, out Ray ray)
+{
+    ray = Ray(sd.posW, sd.frame.N);
+    BSDFSample bs = {};
+    if (!material.sample(sd, rng, bs, importance)) return false;
+
+    throughput *= bs.weight;
+    ray = Ray(sd.computeRayOrigin(!bs.isLobe(LobeType::Transmission)), bs.wo);
+    return any(throughput > 0.f) && all(isfinite(throughput));
+}

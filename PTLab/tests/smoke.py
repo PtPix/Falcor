@@ -2,6 +2,8 @@
 from pathlib import Path
 import os
 import runpy
+import tempfile
+import uuid
 from falcor import *
 
 root = Path(__file__).resolve().parents[1]
@@ -20,6 +22,50 @@ def capture(name, frames=1):
         renderFrame()
     m.frameCapture.baseFilename = name
     m.frameCapture.capture()
+
+
+def compare_variants(trace):
+    # Both lanes execute the same shader with exactly the same sequence.
+    side = dict(integrator="DirectOnly", sampling="Uniform", target="MaxChannel",
+                resampling="Spatial", temporal="Adaptive", denoising="Bilateral",
+                parameters={"spatialRadius": 2.0, "responsiveness": 0.25, "normalPower": 32.0})
+    trace.set_properties(dict(compare=True, difference=True, left=side, right=side,
+                              seed=71, view="Beauty", split=0.375))
+    capture("Identical", 8)
+    trace.set_properties({"right": {"parameters": {"spatialRadius": 10.0}}})
+    capture("Radius", 8)
+    trace.set_properties({"right": {"resampling": "Uniform", "temporal": "Off", "denoising": "Off"}})
+    capture("Different", 8)
+
+    # Exercise the same serializer and loader as the GUI, outside the user's preset folder.
+    name = "Smoke" + uuid.uuid4().hex
+    trace.set_properties({"savePreset": name})
+    path = Path(os.environ["PTLAB_EXPERIMENT_DIR"]) / (name + ".json")
+    try:
+        previous = trace.properties
+        trace.set_properties({"seed": 0, "compare": False, "left": {"sampling": "Stratified"}})
+        trace.set_properties({"loadPreset": name})
+        assert trace.properties == previous
+        capture("Restored", 8)
+    finally:
+        path.unlink(missing_ok=True)
+
+    # Drop a new file in the live directory after startup, then rescan without rebuilding.
+    with tempfile.NamedTemporaryFile(mode="w", prefix="Smoke", suffix=".slang", delete=False,
+                                     dir=root / "algorithms/temporal") as f:
+        file = Path(f.name)
+        f.write("// @param testScale 1 0 2\n"
+                "float4 resolveColor(uint2 pixel, float3 current) { return float4(current * testScale, 1.f); }\n")
+    try:
+        custom = dict(temporal=file.stem, denoising="Off", resampling="RIS")
+        trace.set_properties(dict(rescan=True, left=custom, right=custom, difference=False, split=0.5))
+        assert trace.properties["right"]["parameters"]["testScale"] == 1.0
+        trace.set_properties({"left": {"parameters": {"testScale": 0.0}}})
+        capture("Custom", 3)
+    finally:
+        file.unlink(missing_ok=True)
+    trace.set_properties({"rescan": True})
+    assert trace.properties["left"]["temporal"] == "EMA"
 
 
 capture("Preview", 32)
@@ -61,4 +107,6 @@ if graph.name == "PTLab - Live":
     capture("Resize")
     trace.set_properties({"view": "Raw | Beauty", "bounces": 0, "stratified": False})
     capture("Split", 4)
+    if "PTLAB_EXPERIMENT_DIR" in os.environ:
+        compare_variants(trace)
 exit()

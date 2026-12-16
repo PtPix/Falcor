@@ -1,4 +1,4 @@
-> **[PTLab · 实时路径追踪实验室](PTLab/README.md)**　双击 [Start.cmd](PTLab/Start.cmd) 运行学习版。想在同一场景切换算法，用 `PTLab\Start.cmd -Compare` 启动，按 **N** 切换。
+> **[PTLab · 实时路径追踪实验室](PTLab/README.md)**　双击 [Start.cmd](PTLab/Start.cmd) 运行学习版，双击 [Compare.cmd](PTLab/Compare.cmd) 同帧对比两种算法。添加一个 `.slang` 文件，按 **F5** 即可在菜单中选择。
 
 ![](docs/images/teaser.png)
 

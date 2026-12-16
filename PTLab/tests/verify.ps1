@@ -9,14 +9,14 @@ function Get-CapturePath([string]$Name) {
     return $file.FullName
 }
 
-function Measure-LitFraction([string]$Name, [int]$Width = 320, [int]$Height = 180) {
+function Measure-LitFraction([string]$Name, [int]$Width = 320, [int]$Height = 180, [int]$StartX = 0, [int]$EndX = $Width) {
     $image = [System.Drawing.Bitmap]::new((Get-CapturePath $Name))
     try {
         if ($image.Width -ne $Width -or $image.Height -ne $Height) { throw "Wrong dimensions for $Name" }
         $lit = 0
         $count = 0
         for ($y = 0; $y -lt $Height; $y += 3) {
-            for ($x = 0; $x -lt $Width; $x += 3) {
+            for ($x = $StartX; $x -lt $EndX; $x += 3) {
                 if ($image.GetPixel($x, $y).GetBrightness() -gt 0.04) { $lit++ }
                 $count++
             }
@@ -36,10 +36,37 @@ if ($Compare) {
     if ((Measure-LitFraction Resume) -ne 0) { throw 'Used stale history after switching graphs' }
 }
 
-# For identical seeds, one-candidate RIS must reduce to ordinary uniform NEE.
-$uniform = [IO.File]::ReadAllBytes((Get-CapturePath Uniform))
-$single = [IO.File]::ReadAllBytes((Get-CapturePath SingleRIS))
-if (![Linq.Enumerable]::SequenceEqual($uniform, $single)) { throw 'Single-candidate RIS differs from Uniform' }
+# Independent shader specializations can round a channel differently by one 8-bit level.
+function Assert-Similar([string]$First, [string]$Second, [int]$Tolerance) {
+    $a = [System.Drawing.Bitmap]::new((Get-CapturePath $First))
+    $b = [System.Drawing.Bitmap]::new((Get-CapturePath $Second))
+    try {
+        if ($a.Size -ne $b.Size) { throw "Different sizes for $First and $Second" }
+        for ($y = 0; $y -lt $a.Height; $y++) {
+            for ($x = 0; $x -lt $a.Width; $x++) {
+                $p = $a.GetPixel($x, $y)
+                $q = $b.GetPixel($x, $y)
+                if ($p.ToArgb() -eq $q.ToArgb()) { continue }
+                foreach ($channel in 'R','G','B') {
+                    if ([Math]::Abs($p.$channel - $q.$channel) -gt $Tolerance) {
+                        throw "$First differs from $Second at ($x, $y) in $channel"
+                    }
+                }
+            }
+        }
+    } finally {
+        $a.Dispose()
+        $b.Dispose()
+    }
+}
+
+Assert-Similar Uniform SingleRIS 1
+Assert-Similar Identical Resize 0
+Assert-Similar Different Restored 0
+if ((Measure-LitFraction Radius 257 145) -le 0) { throw 'Spatial radius did not change the ray tracing result' }
+if ((Measure-LitFraction Different 257 145) -lt 0.1) { throw 'A/B difference is unexpectedly dark' }
+if ((Measure-LitFraction Custom 257 145 0 128) -ne 0) { throw 'Custom scale on left ignored' }
+if ((Measure-LitFraction Custom 257 145 128 257) -lt 0.1) { throw 'Custom scale leaked to right' }
 if ((Measure-LitFraction Reset) -ne 0) { throw 'History leaked across option change' }
 if ((Measure-LitFraction Static) -lt 0.99) { throw 'Lost history in a static scene' }
 $pan = Measure-LitFraction Pan

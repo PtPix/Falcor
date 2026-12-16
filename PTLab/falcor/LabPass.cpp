@@ -3,80 +3,120 @@
 #include "RenderGraph/RenderPassStandardFlags.h"
 #include "Utils/Sampling/SampleGeneratorType.slangh"
 
-extern "C" FALCOR_API_EXPORT void registerPlugin(PluginRegistry& registry)
+extern "C" FALCOR_API_EXPORT void registerPlugin(Falcor::PluginRegistry& registry)
 {
-    registry.registerClass<RenderPass, LabPass>();
+    registry.registerClass<Falcor::RenderPass, ptlab::LabPass>();
 }
 
-namespace
+namespace ptlab
 {
-const Gui::DropdownList kDirect = {{0, "Uniform"}, {1, "RIS"}, {2, "ReSTIR DI (T)"}, {3, "ReSTIR DI (T+S)"}};
-const Gui::DropdownList kTemporal = {{0, "Off"}, {1, "Progressive"}, {2, "Reprojected EMA"}};
-const Gui::DropdownList kView = {{0, "Beauty"}, {1, "Raw"}, {2, "Raw | Beauty"}, {3, "Normal"}, {4, "Light ID"}, {5, "History valid"}};
-
-uint32_t choice(const Properties& props, const char* key, const Gui::DropdownList& choices, uint32_t fallback)
+LabPass::LabPass(ref<Device> device, const Properties& props) : RenderPass(device)
 {
-    auto name = props.get<std::string>(key, choices.at(fallback).label);
-    for (const auto& entry : choices)
-        if (entry.label == name)
-            return entry.value;
-    FALCOR_THROW("PTLab: invalid {} '{}'", key, name);
+    mPresets.directory = mAlgorithms.root / "experiments";
+    if (auto path = getEnvironmentVariable("PTLAB_EXPERIMENT_DIR"))
+        mPresets.directory = *path;
+    mPresets.refresh();
+    mAlgorithms.scan();
+    setProperties(props);
 }
-
-std::filesystem::path shader(const char* file)
-{
-    const auto path = std::filesystem::path("PTLab/falcor") / file;
-    return isDevelopmentMode() ? getProjectDirectory() / path : path;
-}
-} // namespace
 
 void LabPass::setProperties(const Properties& props)
 {
-    const auto known = getProperties();
-    for (const auto& [key, value] : props)
-        FALCOR_CHECK(known.has(key), "Unknown PTLab property '{}'", key);
+    if (props.get("rescan", false))
+        rescan();
+    auto next = props.has("loadPreset") ? mPresets.load(mAlgorithms, props.get<std::string>("loadPreset")) : mExperiment;
+    next.apply(mAlgorithms, props);
+    if (props.has("savePreset"))
+        mPresets.save(next, props.get<std::string>("savePreset"));
 
-    mDirect = choice(props, "direct", kDirect, mDirect);
-    mTemporal = choice(props, "temporal", kTemporal, mTemporal);
-    mView = choice(props, "view", kView, mView);
-    mCandidates = std::clamp(props.get("candidates", mCandidates), 1u, 32u);
-    mBounces = std::min(props.get("bounces", mBounces), 8u);
-    mImportance = props.get("importance", mImportance);
-    mStratified = props.get("stratified", mStratified);
-    mFilter = props.get("filter", mFilter);
-    mReset = true;
+    // Moving the divider or inspecting a debug view should never restart accumulation.
+    mReset |= mFailed || next.compare != mExperiment.compare || next.seed != mExperiment.seed ||
+              next.left.serialize() != mExperiment.left.serialize() || next.right.serialize() != mExperiment.right.serialize();
+    mExperiment = std::move(next);
+    mFailed = false;
 }
 
-Properties LabPass::getProperties() const
+void LabPass::rescan()
 {
-    Properties props;
-    props["direct"] = kDirect[mDirect].label;
-    props["temporal"] = kTemporal[mTemporal].label;
-    props["view"] = kView[mView].label;
-    props["candidates"] = mCandidates;
-    props["bounces"] = mBounces;
-    props["importance"] = mImportance;
-    props["stratified"] = mStratified;
-    props["filter"] = mFilter;
-    return props;
+    Algorithms algorithms;
+    algorithms.scan();
+    auto next = mExperiment;
+    for (auto* v : {&next.left, &next.right})
+    {
+        for (auto& slot : kSlots)
+        {
+            auto& id = v->selected.at(slot.key);
+            if (!algorithms.groups.at(slot.key).count(id))
+            {
+                logWarning("PTLab: {} was removed. Restoring {}.", id, slot.initial);
+                id = slot.initial;
+            }
+        }
+        algorithms.apply(*v, {});
+    }
+    mAlgorithms = std::move(algorithms);
+    mExperiment = std::move(next);
+    mPresets.refresh();
+    mTraces.clear();
+    mResolves.clear();
+    mComposite = nullptr;
+    mReset = true;
+    mFailed = false;
+    mMessage = "Algorithms and presets reloaded.";
+}
+
+void LabPass::onHotReload(HotReloadFlags)
+{
+    try
+    {
+        rescan();
+    }
+    catch (const std::exception& e)
+    {
+        mMessage = e.what();
+        logWarning("PTLab: {}", mMessage);
+    }
 }
 
 void LabPass::renderUI(Gui::Widgets& ui)
 {
-    mReset |= ui.dropdown("Direct light", kDirect, mDirect);
-    ui.tooltip("Uniform draws one light. RIS draws several. T reuses history. T+S adds nearby history.", true);
-    if (mDirect != 0)
+    try
     {
-        mReset |= ui.var("Candidates", mCandidates, 1u, 32u);
-        mReset |= ui.checkbox("Stratify light draws", mStratified);
+        if (ui.button("Rescan (F5)"))
+            rescan();
+        if (ui.button("Reset", true))
+            mReset = true;
+        if (auto group = ui.group("Experiments"))
+        {
+            if (!mPresets.names.empty())
+            {
+                group.dropdown("Saved", mPresets.names, mPresets.index);
+                if (group.button("Load preset"))
+                {
+                    const auto& name = mPresets.names.at(mPresets.index).label;
+                    mExperiment = mPresets.load(mAlgorithms, name);
+                    mMessage = "Loaded " + name;
+                    mReset = true;
+                }
+            }
+            group.textbox("New name", mPresets.name);
+            if (group.button("Save preset"))
+            {
+                mPresets.save(mExperiment, mPresets.name);
+                mMessage = "Saved " + mPresets.name + ".json";
+            }
+        }
+        mReset |= mExperiment.draw(ui, mAlgorithms);
+        if (mReset)
+            mFailed = false;
     }
-    mReset |= ui.var("Indirect bounces", mBounces, 0u, 8u);
-    mReset |= ui.checkbox("BSDF importance sampling", mImportance);
-    mReset |= ui.dropdown("Color history", kTemporal, mTemporal);
-    mReset |= ui.checkbox("Edge-aware filter", mFilter);
-    ui.dropdown("View", kView, mView);
-    mReset |= ui.button("Reset history");
+    catch (const std::exception& e)
+    {
+        mMessage = e.what();
+    }
     ui.text(fmt::format("Frames since reset: {}", mFrame));
+    if (!mMessage.empty())
+        ui.textWrapped(mMessage.substr(0, 500));
 }
 
 RenderPassReflection LabPass::reflect(const CompileData&)
@@ -90,8 +130,8 @@ RenderPassReflection LabPass::reflect(const CompileData&)
 void LabPass::setScene(RenderContext*, const ref<Scene>& scene)
 {
     mScene = scene;
-    mVars = nullptr;
-    mTrace = nullptr;
+    mTraces.clear();
+    mFailed = false;
     mReset = true;
 }
 
@@ -99,11 +139,7 @@ void LabPass::onSceneUpdates(RenderContext*, IScene::UpdateFlags updates)
 {
     using U = IScene::UpdateFlags;
     if (is_set(updates, U::RecompileNeeded | U::GeometryChanged))
-    {
-        mTrace = nullptr;
-        mVars = nullptr;
-    }
-    // Camera history/jitter changes are reported even on the frame after a move.
+        mTraces.clear();
     mReset |= (updates & ~(U::CameraMoved | U::CameraPropertiesChanged)) != U::None;
     if (mScene && is_set(updates, U::CameraPropertiesChanged))
     {
@@ -112,22 +148,14 @@ void LabPass::onSceneUpdates(RenderContext*, IScene::UpdateFlags updates)
     }
 }
 
-void LabPass::onHotReload(HotReloadFlags)
-{
-    mVars = nullptr;
-    mTrace = nullptr;
-    mResolve = nullptr;
-    mReset = true;
-}
-
-void LabPass::createPrograms()
+LabPass::Trace LabPass::createTrace(const Variant& variant)
 {
     const auto meshes = mScene->getGeometryIDs(Scene::GeometryType::TriangleMesh);
     FALCOR_CHECK(meshes.size() == mScene->getGeometryCount(), "PTLab supports triangle meshes only.");
     ProgramDesc desc;
     desc.addShaderModules(mScene->getShaderModules());
-    desc.addShaderLibrary(shader("Trace.rt.slang"));
-    desc.setMaxPayloadSize(16); // PackedHitInfo
+    desc.addShaderModule(mAlgorithms.compose(variant, false));
+    desc.setMaxPayloadSize(16);
     desc.setMaxAttributeSize(mScene->getRaytracingMaxAttributeSize());
     desc.setMaxTraceRecursionDepth(1);
 
@@ -136,67 +164,60 @@ void LabPass::createPrograms()
     table->setMiss(0, desc.addMiss("miss"));
     table->setHitGroup(0, meshes, desc.addHitGroup("closestHit", "anyHit"));
 
-    mTrace = Program::create(mpDevice, desc, mScene->getSceneDefines());
-    mTrace->addDefine("SAMPLE_GENERATOR_TYPE", std::to_string(SAMPLE_GENERATOR_UNIFORM));
-    mTrace->addDefine("PAD_RANDOM_NUMBERS", "0");
-    mTrace->setTypeConformances(mScene->getTypeConformances());
-    mVars = RtProgramVars::create(mpDevice, mTrace, table);
-    mResolve = ComputePass::create(mpDevice, shader("Resolve.cs.slang"));
+    auto program = Program::create(mpDevice, desc, mScene->getSceneDefines());
+    program->addDefine("SAMPLE_GENERATOR_TYPE", std::to_string(SAMPLE_GENERATOR_UNIFORM));
+    program->addDefine("PAD_RANDOM_NUMBERS", "0");
+    program->setTypeConformances(mScene->getTypeConformances());
+    return {program, RtProgramVars::create(mpDevice, program, table)};
 }
 
-void LabPass::resize(uint2 size)
+void LabPass::allocate(Lane& lane)
 {
-    mSize = size;
     auto texture = [&](ResourceFormat format)
     {
-        return mpDevice->createTexture2D(size.x, size.y, format, 1, 1, nullptr,
+        return mpDevice->createTexture2D(mSize.x, mSize.y, format, 1, 1, nullptr,
             ResourceBindFlags::ShaderResource | ResourceBindFlags::UnorderedAccess);
     };
-    mRaw = texture(ResourceFormat::RGBA32Float);
-    for (auto* frame : {&mPrevious, &mCurrent})
+    if (!mRaw)
+        mRaw = texture(ResourceFormat::RGBA32Float);
+    if (!lane.current.color)
     {
-        frame->reservoir = texture(ResourceFormat::RGBA32Uint);
-        frame->guide = texture(ResourceFormat::RGBA16Float);
-        frame->color = texture(ResourceFormat::RGBA32Float);
+        for (auto* history : {&lane.previous, &lane.current})
+        {
+            history->reservoir = texture(ResourceFormat::RGBA32Uint);
+            history->guide = texture(ResourceFormat::RGBA16Float);
+            history->color = texture(ResourceFormat::RGBA32Float);
+        }
     }
-    mReset = true;
+    if (mExperiment.compare && !lane.display)
+        lane.display = texture(ResourceFormat::RGBA32Float);
 }
 
-void LabPass::execute(RenderContext* context, const RenderData& data)
+void LabPass::run(RenderContext* context, const RenderData& data, const Variant& v, Lane& lane, const ref<Texture>& output)
 {
-    auto output = data.getTexture("color");
-    if (!mScene)
+    // Programs can be shared. Each lane owns its own history and the scratch
+    // buffer is reused only after the preceding resolve dispatch has read it.
+    auto& trace = mTraces[v.key(false)];
+    if (!trace.program)
+        trace = createTrace(v);
+    auto& resolve = mResolves[v.key(true)];
+    if (!resolve)
     {
-        context->clearTexture(output.get());
-        return;
-    }
-    if (!mTrace)
-        createPrograms();
-    const uint2 size(output->getWidth(), output->getHeight());
-    if (any(size != mSize))
-        resize(size);
-
-    auto& dict = data.getDictionary();
-    auto flags = dict.getValue(kRenderPassRefreshFlags, RenderPassRefreshFlags::None);
-    // A graph can sit inactive during comparison. Motion vectors refer only to
-    // the preceding camera, which need not be the one that produced our history.
-    const auto& camera = mScene->getCamera()->getData();
-    const auto& expected = mTemporal == 1 ? camera.viewProjMatNoJitter : camera.prevViewProjMatNoJitter;
-    if (mReset || flags != RenderPassRefreshFlags::None || mHistoryViewProj != expected)
-    {
-        dict[kRenderPassRefreshFlags] = flags | RenderPassRefreshFlags::RenderOptionsChanged;
-        mFrame = 0;
-        mReset = false;
+        ProgramDesc desc;
+        desc.addShaderModule(mAlgorithms.compose(v, true)).csEntry("main");
+        resolve = ComputePass::create(mpDevice, desc);
     }
 
-    auto rt = mVars->getRootVar();
+    auto& camera = mScene->getCamera()->getData();
+    bool moved = mHistoryViewProj != camera.viewProjMatNoJitter;
+    uint32_t age = moved && mAlgorithms.resetOnCameraMove(v) ? 0u : mFrame;
+    auto rt = trace.vars->getRootVar();
     auto cb = rt["Params"];
-    cb["frame"] = mFrame;
-    cb["directMode"] = mDirect;
-    cb["candidates"] = mCandidates;
-    cb["bounces"] = mBounces;
-    cb["importance"] = mImportance;
-    cb["stratified"] = mStratified;
+    cb["frame"] = age;
+    cb["sampleIndex"] = mExperiment.seed + mFrame;
+    cb["candidates"] = v.candidates;
+    cb["bounces"] = v.bounces;
+    cb["importance"] = v.importance;
     cb["analytic"] = mScene->useAnalyticLights();
     cb["emissive"] = mScene->getRenderSettings().useEmissiveLights;
     cb["environment"] = mScene->useEnvLight();
@@ -204,29 +225,100 @@ void LabPass::execute(RenderContext* context, const RenderData& data)
     rt["hits"] = data.getTexture("vbuffer");
     rt["viewW"] = data.getTexture("viewW");
     rt["motion"] = data.getTexture("mvec");
-    rt["oldReservoir"] = mPrevious.reservoir;
-    rt["oldGuide"] = mPrevious.guide;
-    rt["newReservoir"] = mCurrent.reservoir;
-    rt["guide"] = mCurrent.guide;
+    rt["oldReservoir"] = lane.previous.reservoir;
+    rt["oldGuide"] = lane.previous.guide;
+    rt["newReservoir"] = lane.current.reservoir;
+    rt["guide"] = lane.current.guide;
     rt["raw"] = mRaw;
-    mScene->raytrace(context, mTrace.get(), mVars, uint3(size, 1));
+    mAlgorithms.bind(v, false, rt);
+    mScene->raytrace(context, trace.program.get(), trace.vars, uint3(mSize, 1));
 
-    auto cs = mResolve->getRootVar();
-    cs["Params"]["size"] = size;
-    cs["Params"]["frame"] = mFrame;
-    cs["Params"]["mode"] = mTemporal;
-    cs["Params"]["filterEnabled"] = mFilter;
-    cs["Params"]["view"] = mView;
+    auto cs = resolve->getRootVar();
+    cs["Params"]["size"] = mSize;
+    cs["Params"]["frame"] = age;
+    cs["Params"]["view"] = mExperiment.view;
     cs["raw"] = mRaw;
     cs["motion"] = data.getTexture("mvec");
-    cs["reservoir"] = mCurrent.reservoir;
-    cs["guide"] = mCurrent.guide;
-    cs["oldColor"] = mPrevious.color;
-    cs["newColor"] = mCurrent.color;
+    cs["reservoir"] = lane.current.reservoir;
+    cs["guide"] = lane.current.guide;
+    cs["oldColor"] = lane.previous.color;
+    cs["newColor"] = lane.current.color;
     cs["outputColor"] = output;
-    mResolve->execute(context, size.x, size.y);
-
-    std::swap(mPrevious, mCurrent);
-    ++mFrame;
-    mHistoryViewProj = camera.viewProjMatNoJitter;
+    mAlgorithms.bind(v, true, cs);
+    resolve->execute(context, mSize.x, mSize.y);
+    std::swap(lane.previous, lane.current);
 }
+
+void LabPass::composite(RenderContext* context, const ref<Texture>& output)
+{
+    if (!mComposite)
+        mComposite = ComputePass::create(mpDevice, mAlgorithms.root / "falcor/Compare.cs.slang");
+    auto cs = mComposite->getRootVar();
+    cs["Params"]["size"] = mSize;
+    cs["Params"]["split"] = mExperiment.split;
+    cs["Params"]["difference"] = mExperiment.difference;
+    cs["Params"]["gain"] = mExperiment.gain;
+    cs["leftImage"] = mLeft.display;
+    cs["rightImage"] = mRight.display;
+    cs["outputColor"] = output;
+    mComposite->execute(context, mSize.x, mSize.y);
+}
+
+void LabPass::execute(RenderContext* context, const RenderData& data)
+{
+    auto output = data.getTexture("color");
+    if (!mScene || mFailed)
+    {
+        context->clearTexture(output.get());
+        return;
+    }
+    const uint2 size(output->getWidth(), output->getHeight());
+    if (any(size != mSize))
+    {
+        mSize = size;
+        mLeft = {};
+        mRight = {};
+        mRaw = nullptr;
+        mReset = true;
+    }
+
+    auto& dict = data.getDictionary();
+    auto flags = dict.getValue(kRenderPassRefreshFlags, RenderPassRefreshFlags::None);
+    const auto& camera = mScene->getCamera()->getData();
+    // An inactive graph may have missed several camera moves.
+    if (mReset || flags != RenderPassRefreshFlags::None || mHistoryViewProj != camera.prevViewProjMatNoJitter)
+    {
+        dict[kRenderPassRefreshFlags] = flags | RenderPassRefreshFlags::RenderOptionsChanged;
+        mFrame = 0;
+        mReset = false;
+    }
+
+    try
+    {
+        allocate(mLeft);
+        run(context, data, mExperiment.left, mLeft, mExperiment.compare ? mLeft.display : output);
+        if (mExperiment.compare)
+        {
+            allocate(mRight);
+            run(context, data, mExperiment.right, mRight, mRight.display);
+            composite(context, output);
+        }
+        else
+        {
+            mRight = {};
+            mLeft.display = nullptr;
+        }
+        ++mFrame;
+        mHistoryViewProj = camera.viewProjMatNoJitter;
+    }
+    catch (const std::exception& e)
+    {
+        if (getEnvironmentVariable("PTLAB_OUTPUT"))
+            throw;
+        mFailed = true;
+        mMessage = std::string("Fix the shader and press F5. ") + e.what();
+        logError("PTLab: {}", mMessage);
+        context->clearTexture(output.get());
+    }
+}
+} // namespace ptlab
