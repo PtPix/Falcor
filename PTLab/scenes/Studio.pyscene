@@ -1,0 +1,91 @@
+# Static, asset-free material study. All radiance originates at 16 point lights.
+from math import cos, sin, tau
+
+
+def material(name, rgb, roughness, metallic=0.0):
+    m = StandardMaterial(name=name, model=ShadingModel.MetalRough)
+    m.baseColor = float4(*rgb, 1.0)
+    m.roughness = roughness
+    m.metallic = metallic
+    return m
+
+
+def place(name, mesh, finish, center, yaw=0):
+    mesh.name = name
+    transform = Transform(translation=float3(*center), rotationEulerDeg=float3(0, yaw, 0))
+    node = sceneBuilder.addNode(name, transform)
+    sceneBuilder.addMeshInstance(node, sceneBuilder.addTriangleMesh(mesh, finish))
+
+
+def box(name, finish, center, size, yaw=0):
+    place(name, TriangleMesh.createCube(float3(*size)), finish, center, yaw)
+
+
+def sphere(name, finish, center, radius):
+    place(name, TriangleMesh.createSphere(radius, 96, 48), finish, center)
+
+
+def ring(radius, tube):
+    # Sweep a circle around the Z axis. Duplicate seam vertices for continuous UVs.
+    mesh = TriangleMesh()
+    rows, cols = 128, 48
+    for i in range(rows + 1):
+        u = tau * i / rows
+        for j in range(cols + 1):
+            v = tau * j / cols
+            r = radius + tube * cos(v)
+            p = float3(r * cos(u), r * sin(u), tube * sin(v))
+            n = float3(cos(u) * cos(v), sin(u) * cos(v), sin(v))
+            k = mesh.addVertex(p, n, float2(i / rows, j / cols))
+            if i and j:
+                mesh.addTriangle(k - cols - 2, k - 1, k)
+                mesh.addTriangle(k - cols - 2, k, k - cols - 1)
+    return mesh
+
+
+ivory = material("Porcelain", (0.73, 0.65, 0.52), 0.48)
+clay = material("Vermilion", (0.78, 0.095, 0.027), 0.62)
+glaze = material("Celadon", (0.035, 0.32, 0.32), 0.22)
+gold = material("Champagne", (0.94, 0.65, 0.29), 0.16, 1.0)
+slate = material("Polished slate", (0.18, 0.22, 0.24), 0.27)
+ink = material("Midnight", (0.032, 0.075, 0.11), 0.83)
+
+# A complete room gives the metal sphere something to reflect behind the camera.
+box("Floor", slate, (0, -0.1, 3.5), (12, 0.2, 14))
+box("Ceiling", ivory, (0, 6.1, 3.5), (12, 0.2, 14))
+box("Backdrop", ink, (0, 3, -3.6), (12, 6, 0.2))
+box("Front", ivory, (0, 3, 10.6), (12, 6, 0.2))
+box("Left", ivory, (-6.1, 3, 3.5), (0.2, 6, 14))
+box("Right", ink, (6.1, 3, 3.5), (0.2, 6, 14))
+for i in range(15):
+    box(f"Flute {i}", ink, (2.45 + 0.22 * i, 3, -3.41), (0.105, 6, 0.18))
+
+# Compare broad and sharp highlights, contact shadows, color bleed and reflections.
+place("Orbit", ring(1.055, 0.305), clay, (-1.43, 1.36, -0.48), 29)
+box("Plinth", ivory, (1.51, 0.59, -0.25), (1.68, 1.18, 1.68), -17)
+sphere("Glazed sphere", glaze, (1.51, 1.92, -0.25), 0.74)
+sphere("Mirror", gold, (-0.14, 0.83, 1.08), 0.83)
+sphere("Clay bead", clay, (1.14, 0.29, 1.58), 0.29)
+
+# Uniformly sampling this grid spends 13/16 of the draws on weak lights.
+# Set accents = {} to repeat the experiment with equal-power lights.
+accents = {
+    (0, 3): (69, 54, 39),  # Warm key
+    (3, 2): (10, 18, 29),  # Cool fill
+    (2, 0): (27, 20, 12),  # Rim
+}
+for x in range(4):
+    for z in range(4):
+        light = PointLight(f"Grid {x}.{z}")
+        light.position = float3(2.2 * x - 3.3, 4.45, 1.9 * z - 2.3)
+        light.intensity = float3(*accents.get((x, z), (0.55, 0.62, 0.72)))
+        sceneBuilder.addLight(light)
+
+camera = Camera("Studio")
+camera.position = float3(0, 2.48, 9)
+camera.target = float3(0, 1.18, 0)
+camera.up = float3(0, 1, 0)
+camera.focalLength = 52
+camera.nearPlane = 0.05
+camera.farPlane = 40
+sceneBuilder.addCamera(camera)

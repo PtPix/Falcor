@@ -1,0 +1,52 @@
+// A completed reservoir represents M proposals by one light sample and a multiplier W.
+// key.x is the light index, key.y is the random seed used to sample that light.
+struct Reservoir
+{
+    uint2 key;
+    float M;
+    float W;
+
+    uint4 pack() { return uint4(key, asuint(M), asuint(W)); }
+
+    static Reservoir unpack(uint4 bits)
+    {
+        Reservoir r = { bits.xy, asfloat(bits.z), asfloat(bits.w) };
+        return r;
+    }
+};
+
+float targetDensity(float3 rgb)
+{
+    return dot(rgb, float3(0.2126f, 0.7152f, 0.0722f));
+}
+
+struct Stream
+{
+    uint2 selected;
+    float selectedTarget;
+    float sum;
+    float M;
+
+    // Weighted reservoir sampling. Even zero-weight draws count toward M.
+    [mutating]
+    void offer(uint2 key, float target, float multiplier, float count, float random)
+    {
+        float weight = target * multiplier * count;
+        M += count;
+        sum += weight;
+        if (random * sum < weight)
+        {
+            selected = key;
+            selectedTarget = target;
+        }
+    }
+
+    Reservoir finish()
+    {
+        Reservoir r = {};
+        r.key = selected;
+        r.M = M;
+        r.W = selectedTarget > 0.f ? sum / (M * selectedTarget) : 0.f;
+        return r;
+    }
+};

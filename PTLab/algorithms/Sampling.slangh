@@ -1,0 +1,29 @@
+struct LightProposal
+{
+    uint2 key;
+    float invPdf;
+};
+
+// Swap the proposal here. Stratification covers [0,1) once across the K draws.
+// A uniform mixture of the K strata still gives each light probability 1/N.
+LightProposal proposeLight(uint i, uint count, uint lightCount, inout SampleGenerator rng)
+{
+    float u = sampleNext1D(rng);
+    if (stratified) u = (i + u) / count;
+    uint index = min(uint(u * lightCount), lightCount - 1);
+    LightProposal p = { uint2(index, rng.next()), float(lightCount) };
+    return p;
+}
+
+// The BSDF supplies its own f * cos / pdf. Do not divide by pdf again.
+bool scatter(ShadingData sd, IMaterialInstance material, inout SampleGenerator rng,
+             inout float3 throughput, out Ray ray)
+{
+    ray = Ray(sd.posW, sd.frame.N);
+    BSDFSample bs = {};
+    if (!material.sample(sd, rng, bs, importance)) return false;
+
+    throughput *= bs.weight;
+    ray = Ray(sd.computeRayOrigin(!bs.isLobe(LobeType::Transmission)), bs.wo);
+    return any(throughput > 0.f) && all(isfinite(throughput));
+}

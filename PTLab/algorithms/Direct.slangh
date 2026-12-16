@@ -1,0 +1,50 @@
+// The previous sample must be scored at the CURRENT surface. Its old score is
+// already accounted for by W. Clamp the number of votes to keep new samples alive.
+void reuse(int2 pixel, uint2 size, float4 expected, ShadingData sd, IMaterialInstance material,
+           inout Stream stream, inout SampleGenerator rng)
+{
+    if (!inside(pixel, size) || !compatible(expected, oldGuide[pixel])) return;
+    Reservoir prev = Reservoir.unpack(oldReservoir[pixel]);
+    if (prev.W <= 0.f || prev.key.x >= gScene.getLightCount()) return;
+
+    float target = targetDensity(evaluateLight(prev.key, sd, material).rgb);
+    stream.offer(prev.key, target, prev.W, min(prev.M, 8.f * candidates), sampleNext1D(rng));
+}
+
+float3 directLighting(ShadingData sd, IMaterialInstance material, bool primary, int2 previous,
+                      float4 expected, uint2 size, inout SampleGenerator rng, out Reservoir result)
+{
+    result = {};
+    uint lights = gScene.getLightCount();
+    if (!analytic || lights == 0) return 0.f;
+
+    // Uniform NEE is RIS with a single proposal. Secondary vertices never reuse history.
+    uint count = directMode == 0 ? 1u : (primary ? candidates : min(candidates, 4u));
+    Stream stream = {};
+    for (uint i = 0; i < count; ++i)
+    {
+        LightProposal p = proposeLight(i, count, lights, rng);
+        float target = targetDensity(evaluateLight(p.key, sd, material).rgb);
+        stream.offer(p.key, target, p.invPdf, 1.f, sampleNext1D(rng));
+    }
+
+    if (primary && frame > 0 && directMode >= 2)
+    {
+        reuse(previous, size, expected, sd, material, stream, rng);
+        // A fused spatiotemporal variant. Read two neighbours of the reprojected
+        // pixel in the last frame, never concurrent writes from this frame.
+        if (directMode == 3 && inside(previous, size))
+        {
+            int2 offset = int2(sampleNext2D(rng) * 9.f) - 4;
+            if (all(offset == 0)) offset.x = 1;
+            reuse(previous + offset, size, expected, sd, material, stream, rng);
+            reuse(previous - offset, size, expected, sd, material, stream, rng);
+        }
+    }
+
+    // Only the selected sample pays for a shadow ray.
+    result = stream.finish();
+    if (result.W == 0.f) return 0.f;
+    LightContribution winner = evaluateLight(result.key, sd, material);
+    return visible(sd, winner) ? winner.rgb * result.W : 0.f;
+}

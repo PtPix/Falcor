@@ -1,0 +1,18 @@
+// RGB is linear radiance. Alpha stores the number of accepted frames.
+// Progressive is for a fixed camera. EMA reprojects and caps the history length.
+float4 resolveColor(uint2 pixel, float3 current)
+{
+    if (mode == 0 || frame == 0) return float4(current, 1.f);
+
+    int2 source = int2(pixel);
+    if (mode == 2)
+    {
+        source = previousPixel(pixel, motion[pixel], size);
+        if (raw[pixel].a == 0.f || !inside(source, size)) return float4(current, 1.f);
+    }
+
+    float4 history = oldColor[source];
+    float count = history.a + 1.f;
+    if (mode == 2) count = min(count, 24.f);
+    return float4(lerp(history.rgb, current, 1.f / count), count);
+}

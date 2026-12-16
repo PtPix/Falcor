@@ -1,3 +1,5 @@
+> **[PTLab · 实时路径追踪实验室](PTLab/README.md)**　双击 [Start.cmd](PTLab/Start.cmd) 运行学习版。想在同一场景切换算法，用 `PTLab\Start.cmd -Compare` 启动，按 **N** 切换。
+
 ![](docs/images/teaser.png)
 
 # Falcor

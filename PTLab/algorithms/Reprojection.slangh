@@ -1,0 +1,17 @@
+// Falcor motion is previous UV minus current UV, measured in image fractions.
+int2 previousPixel(uint2 pixel, float2 motionUV, uint2 size)
+{
+    return int2(floor(float2(pixel) + 0.5f + motionUV * float2(size)));
+}
+
+bool inside(int2 p, uint2 size)
+{
+    return all(p >= 0) && all(p < int2(size));
+}
+
+// Reject disocclusions, silhouettes and surfaces facing a different direction.
+bool compatible(float4 expected, float4 actual)
+{
+    return actual.w > 0.f && dot(expected.xyz, actual.xyz) > 0.94f
+        && abs(expected.w - actual.w) < 0.015f * expected.w;
+}

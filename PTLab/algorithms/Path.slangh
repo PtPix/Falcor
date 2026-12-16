@@ -1,0 +1,53 @@
+struct PathResult
+{
+    float3 radiance;
+    float4 surface;
+    bool historyValid;
+    Reservoir reservoir;
+};
+
+PathResult integrate(uint2 pixel, uint2 size, HitInfo hit, float3 dir)
+{
+    PathResult result = {};
+    float3 throughput = 1.f;
+    // Separate streams keep the BSDF path fixed when changing light sampling.
+    SampleGenerator pathRng = SampleGenerator(pixel, 2 * frame);
+    SampleGenerator lightRng = SampleGenerator(pixel, 2 * frame + 1);
+    int2 previous = previousPixel(pixel, motion[pixel], size);
+
+    for (uint depth = 0; depth <= bounces; ++depth)
+    {
+        bool primary = depth == 0;
+        if (!hit.isValid())
+        {
+            result.radiance += throughput * sky(dir, primary);
+            break;
+        }
+
+        ShadingData sd = surfaceData(hit, dir);
+        let material = gScene.materials.getMaterialInstance(sd, ExplicitLodTextureSampler(0.f));
+
+        float4 expected = 0.f;
+        if (primary)
+        {
+            result.surface = float4(sd.frame.N, distance(sd.posW, gScene.camera.getPosition()));
+            expected = float4(sd.frame.N, distance(sd.posW, gScene.camera.data.prevPosW));
+            if (frame > 0 && inside(previous, size))
+                result.historyValid = compatible(expected, oldGuide[previous]);
+        }
+
+        // Account for emission and direct lighting even at the terminal vertex.
+        if (primary || emissive)
+            result.radiance += throughput * material.getProperties(sd).emission;
+        Reservoir chosen;
+        result.radiance += throughput * directLighting(sd, material, primary, previous, expected, size, lightRng, chosen);
+        if (primary) result.reservoir = chosen;
+
+        if (depth == bounces) break;
+        Ray next;
+        if (!scatter(sd, material, pathRng, throughput, next)) break;
+        hit = intersect(next, false);
+        dir = next.dir;
+    }
+    return result;
+}

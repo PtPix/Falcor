@@ -437,6 +437,7 @@ add_subdirectory(Source/plugins)
 add_subdirectory(Source/RenderPasses)
 add_subdirectory(Source/Samples)
 add_subdirectory(Source/Tools)
+add_subdirectory(PTLab)
 
 add_dependencies(Falcor copy_data_folder copy_scripts_folder)
 

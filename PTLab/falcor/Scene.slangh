@@ -1,0 +1,77 @@
+// Only the intersection crosses DXR's payload boundary. Path state stays in rayGen.
+[shader("miss")]
+void miss(inout HitInfo hit)
+{
+    hit = HitInfo();
+}
+
+[shader("closesthit")]
+void closestHit(inout HitInfo hit, BuiltInTriangleIntersectionAttributes attribs)
+{
+    TriangleHit tri;
+    tri.instanceID = getGeometryInstanceID();
+    tri.primitiveIndex = PrimitiveIndex();
+    tri.barycentrics = attribs.barycentrics;
+    hit = HitInfo(tri);
+}
+
+[shader("anyhit")]
+void anyHit(inout HitInfo hit, BuiltInTriangleIntersectionAttributes attribs)
+{
+    let id = getGeometryInstanceID();
+    let vertex = getVertexData(id, PrimitiveIndex(), attribs);
+    if (gScene.materials.alphaTest(vertex, gScene.getMaterialID(id), 0.f))
+        IgnoreHit();
+}
+
+HitInfo intersect(Ray ray, bool shadow)
+{
+    HitInfo hit = HitInfo();
+    uint flags = shadow ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE;
+    TraceRayScene(flags, 0xff, 0, 0, ray.toRayDesc(), hit);
+    return hit;
+}
+
+ShadingData surfaceData(HitInfo hit, float3 dir)
+{
+    let tri = hit.getTriangleHit();
+    return gScene.materials.prepareShadingData(gScene.getVertexData(tri), gScene.getMaterialID(tri.instanceID), -dir);
+}
+
+float3 sky(float3 dir, bool primary)
+{
+    if (primary ? background : environment)
+        return gScene.envMap.eval(dir);
+    return 0.f;
+}
+
+struct LightContribution
+{
+    float3 rgb;
+    float3 direction;
+    float distance;
+};
+
+// Replay the same point on an area light when moving a sample to another pixel.
+LightContribution evaluateLight(uint2 key, ShadingData sd, IMaterialInstance material)
+{
+    LightContribution value = {};
+    SampleGenerator replay = SampleGenerator(uint2(key.x, 0), key.y);
+    AnalyticLightSample light;
+    if (sampleLight(sd.posW, gScene.getLight(key.x), replay, light))
+    {
+        value.direction = light.dir;
+        value.distance = light.distance;
+        // Falcor includes cos(theta) in eval and the conditional light PDF in Li.
+        value.rgb = max(0.f, material.eval(sd, light.dir, replay) * light.Li);
+    }
+    return value;
+}
+
+bool visible(ShadingData sd, LightContribution light)
+{
+    float3 normal = dot(sd.faceN, light.direction) >= 0.f ? sd.faceN : -sd.faceN;
+    float3 origin = computeRayOrigin(sd.posW, normal);
+    Ray ray = Ray(origin, light.direction, 0.f, light.distance * 0.99999f);
+    return !intersect(ray, true).isValid();
+}
